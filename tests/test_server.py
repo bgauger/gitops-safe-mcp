@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import gitops_safe_mcp.server as server_module
 from gitops_safe_mcp.config import Config
 from gitops_safe_mcp.server import audit, build_server, contained_path, run_bounded, validate_configured_paths
 
@@ -111,3 +112,35 @@ def test_ansible_tool_uses_fixed_flags_scrubbed_environment_and_contained_paths(
 def test_ansible_doc_warns_lookup_plugins(config: Config) -> None:
     tool = next(t for t in build_server(config)._tool_manager.list_tools() if t.name == "ansible_syntax")
     assert "lookup plugins may execute" in (tool.description or "").lower()
+
+
+def test_all_registered_tools_pass_minimal_environment(config: Config, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "must-not-pass")
+    monkeypatch.setenv("CLOUD_TOKEN", "must-not-pass")
+    monkeypatch.setenv("TF_VAR_provider_secret", "must-not-pass")
+    monkeypatch.setenv("PATH", "/safe/bin")
+    monkeypatch.setenv("XDG_CACHE_HOME", "/safe/cache")
+    calls: list[dict[str, object]] = []
+
+    def capture(command: object, _config: Config, **kwargs: object) -> dict[str, object]:
+        calls.append({"command": command, **kwargs})
+        return {"exit_code": 0, "stdout": "", "stderr": "", "timed_out": False, "duration_ms": 0}
+
+    monkeypatch.setattr(server_module, "run_bounded", capture)
+    tools = {tool.name: tool for tool in build_server(config)._tool_manager.list_tools()}
+    tools["repository_status"].fn()
+    tools["diff_summary"].fn()
+    tools["tofu_validate"].fn()
+    tools["ansible_syntax"].fn("site.yml")
+
+    assert len(calls) == 7
+    for call in calls:
+        env = call["env"]
+        assert isinstance(env, dict)
+        assert env["PATH"] == "/safe/bin"
+        assert env["XDG_CACHE_HOME"] == "/safe/cache"
+        assert "AWS_SECRET_ACCESS_KEY" not in env
+        assert "CLOUD_TOKEN" not in env
+        assert "TF_VAR_provider_secret" not in env
+    assert all("ANSIBLE_CONFIG" not in call["env"] for call in calls[:-1])
+    assert calls[-1]["env"]["ANSIBLE_CONFIG"] == str(config.repository / "ansible.cfg")

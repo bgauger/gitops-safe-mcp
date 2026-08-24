@@ -15,7 +15,7 @@ There are **no** Git write, OpenTofu plan/apply, Ansible playbook-run, shell, or
 
 ## Safety boundaries
 
-All configured child paths and requested playbooks are resolved (including symlinks), must be relative, must exist, and must remain strictly below their allowed resolved root. Subprocesses use argv arrays, fixed verbs/flags, timeouts, and bounded stdout/stderr. Audit JSONL includes timestamp, UUID request ID, tool/target, non-mutating marker, exit code, timeout status, and duration—but not command output or environment values.
+All configured child paths and requested playbooks are resolved (including symlinks), must be relative, must exist, and must remain strictly below their allowed resolved root. Every subprocess receives the same explicit minimal allowlist (`PATH`, basic user/locale/terminal/temp variables, and `XDG_*`); Ansible alone additionally receives the contained `ANSIBLE_CONFIG`. Unrelated process credentials, cloud tokens, and provider secrets are not inherited. Subprocesses use argv arrays, fixed verbs/flags, timeouts, and bounded stdout/stderr. Audit JSONL includes timestamp, UUID request ID, tool/target, non-mutating marker, exit code, timeout status, and duration—but not command output or environment values.
 
 This is defense in depth, not a sandbox. See [Security](SECURITY.md) and [Architecture](docs/ARCHITECTURE.md).
 

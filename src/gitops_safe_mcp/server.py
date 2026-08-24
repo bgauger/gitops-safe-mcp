@@ -14,6 +14,21 @@ from mcp.server.fastmcp import FastMCP
 from .config import Config
 
 
+SAFE_SUBPROCESS_VARIABLES = frozenset({"PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR"})
+
+
+def subprocess_environment(*, ansible_config: Path | None = None) -> dict[str, str]:
+    """Build the complete, minimal environment supplied to a child process."""
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key in SAFE_SUBPROCESS_VARIABLES or key.startswith("LC_") or key.startswith("XDG_")
+    }
+    if ansible_config is not None:
+        env["ANSIBLE_CONFIG"] = str(ansible_config)
+    return env
+
+
 def contained_path(root: Path, relative: Path, *, kind: str, suffixes: set[str] | None = None) -> Path:
     """Resolve a configured relative path and require strict containment under root."""
     resolved_root = root.resolve(strict=True)
@@ -69,21 +84,24 @@ def build_server(config: Config | None = None) -> FastMCP:
 
     @mcp.tool()
     def repository_status() -> dict[str, Any]:
-        status = _record(cfg, "repository_status", "configured-repository:status", run_bounded(["git", "status", "--short", "--branch"], cfg, cwd=cfg.repository))
-        recent = _record(cfg, "repository_status", "configured-repository:recent", run_bounded(["git", "log", "-5", "--oneline", "--decorate"], cfg, cwd=cfg.repository))
+        env = subprocess_environment()
+        status = _record(cfg, "repository_status", "configured-repository:status", run_bounded(["git", "status", "--short", "--branch"], cfg, cwd=cfg.repository, env=env))
+        recent = _record(cfg, "repository_status", "configured-repository:recent", run_bounded(["git", "log", "-5", "--oneline", "--decorate"], cfg, cwd=cfg.repository, env=env))
         return {"status": status, "recent": recent}
 
     @mcp.tool()
     def diff_summary() -> dict[str, Any]:
-        stat = _record(cfg, "diff_summary", "configured-repository:stat", run_bounded(["git", "diff", "--stat", "--"], cfg, cwd=cfg.repository))
-        names = _record(cfg, "diff_summary", "configured-repository:names", run_bounded(["git", "status", "--short"], cfg, cwd=cfg.repository))
+        env = subprocess_environment()
+        stat = _record(cfg, "diff_summary", "configured-repository:stat", run_bounded(["git", "diff", "--stat", "--"], cfg, cwd=cfg.repository, env=env))
+        names = _record(cfg, "diff_summary", "configured-repository:names", run_bounded(["git", "status", "--short"], cfg, cwd=cfg.repository, env=env))
         return {"stat": stat, "names": names}
 
     @mcp.tool()
     def tofu_validate() -> dict[str, Any]:
         tofu = contained_path(cfg.repository, cfg.tofu_directory, kind="directory")
-        fmt = _record(cfg, "tofu_validate", str(cfg.tofu_directory) + ":fmt", run_bounded(["tofu", "fmt", "-check", "-recursive"], cfg, cwd=tofu, timeout=cfg.validation_timeout))
-        validate = _record(cfg, "tofu_validate", str(cfg.tofu_directory) + ":validate", run_bounded(["tofu", "validate", "-no-color"], cfg, cwd=tofu, timeout=cfg.validation_timeout))
+        env = subprocess_environment()
+        fmt = _record(cfg, "tofu_validate", str(cfg.tofu_directory) + ":fmt", run_bounded(["tofu", "fmt", "-check", "-recursive"], cfg, cwd=tofu, timeout=cfg.validation_timeout, env=env))
+        validate = _record(cfg, "tofu_validate", str(cfg.tofu_directory) + ":validate", run_bounded(["tofu", "validate", "-no-color"], cfg, cwd=tofu, timeout=cfg.validation_timeout, env=env))
         return {"fmt": fmt, "validate": validate}
 
     @mcp.tool()
@@ -91,8 +109,7 @@ def build_server(config: Config | None = None) -> FastMCP:
         """Syntax-check one configured playbook. WARNING: lookup plugins may execute during syntax-check."""
         _, playbooks, inventory, ansible_config = validate_configured_paths(cfg)
         candidate = contained_path(playbooks, Path(playbook), kind="file", suffixes={".yml", ".yaml"})
-        env = {key: value for key, value in os.environ.items() if key in {"PATH", "HOME", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR"} or key.startswith("XDG_")}
-        env["ANSIBLE_CONFIG"] = str(ansible_config)
+        env = subprocess_environment(ansible_config=ansible_config)
         command = [*cfg.ansible_playbook_command, "--syntax-check", "-i", str(inventory), str(candidate)]
         return _record(cfg, "ansible_syntax", str(candidate.relative_to(cfg.repository)), run_bounded(command, cfg, cwd=cfg.repository, timeout=cfg.validation_timeout, env=env))
 

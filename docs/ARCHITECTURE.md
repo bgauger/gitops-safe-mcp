@@ -1,6 +1,6 @@
 # Architecture
 
-One stdio MCP process registers four fixed tools. Configuration is loaded from environment variables; tool arguments can select only a playbook path below the configured playbook directory. A single subprocess helper enforces timeout and byte caps and returns structured metadata. Each invocation receives a UUID and appends JSONL audit metadata.
+One stdio MCP process registers four fixed tools. Configuration is loaded from environment variables; tool arguments can select only a playbook path below the configured playbook directory. A single environment builder supplies every child with an explicit safe-variable allowlist and adds `ANSIBLE_CONFIG` only for Ansible. A single subprocess helper enforces timeout and byte caps and returns structured metadata. Each invocation receives a UUID and appends JSONL audit metadata.
 
 ## Trust boundaries
 
